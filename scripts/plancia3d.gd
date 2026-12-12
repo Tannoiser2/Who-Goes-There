@@ -266,44 +266,32 @@ func _camera() -> void:
 func _aggiorna_camera() -> void:
 	perno.rotation_degrees = Vector3(pitch, yaw, 0)
 	cam.position = Vector3(0, 0, dist)
-	perno.position = Vector3(0.45, 0, 0.3)
+	centro.x = clamp(centro.x, -3.2, 3.2)
+	centro.z = clamp(centro.z, -1.8, 1.8)
+	perno.position = centro
 
 var tocchi := {}   # dita appoggiate sullo schermo (iPad): indice -> posizione
+var tocco := ToccoMappa.new()          # gesti con le dita (modulo comune della ludoteca)
+var centro := Vector3(0.45, 0, 0.3)    # punto del tavolo al centro della vista
 
 func _unhandled_input(ev: InputEvent) -> void:
-	# tocco: un dito trascina (arriva come mouse), due dita pizzicano per lo zoom e ruotano il tavolo
-	if ev is InputEventScreenTouch:
-		if ev.pressed:
-			tocchi[ev.index] = ev.position
-		else:
-			tocchi.erase(ev.index)
-		if tocchi.size() >= 2:
+	# tocco: un dito sposta il tavolo, due dita pizzicano per lo zoom, girano il tavolo nello stesso
+	# verso delle dita e, salendo o scendendo insieme, lo inclinano; dopo un gesto a due dita il dito
+	# rimasto non sposta il tavolo finché non si alzano tutte le dita. Il tocco semplice sceglie lo
+	# spazio come il clic (lo raccolgono le aree del tavolo dal mouse simulato).
+	var g := tocco.evento(ev)
+	if not g.is_empty():
+		if g["dita"] >= 2:
 			trascina = false
+		dist = clamp(dist / g["zoom"], 2.6, 10.0)
+		yaw += rad_to_deg(g["ruota"])                                          # il tavolo gira come le dita
+		pitch = clamp(pitch - g["inclina"] * rad_to_deg(0.004), -88.0, -18.0)  # dita che salgono: vista più radente
+		if g["sposta"] != Vector2.ZERO:
+			_sposta_dita(g["centro"] - g["sposta"], g["centro"])
+		_aggiorna_camera()
 		return
-	if ev is InputEventScreenDrag:
-		if tocchi.size() >= 2 and tocchi.has(ev.index):
-			var altro := -1
-			for k in tocchi:
-				if k != ev.index:
-					altro = k
-					break
-			var fermo: Vector2 = tocchi[altro]
-			var prima: Vector2 = tocchi[ev.index]
-			var dopo: Vector2 = ev.position
-			var d0 := prima.distance_to(fermo)
-			var d1 := dopo.distance_to(fermo)
-			if d0 > 1.0 and d1 > 1.0:
-				dist = clamp(dist * d0 / d1, 2.6, 10.0)
-			var ang := (prima - fermo).angle_to(dopo - fermo)
-			yaw -= rad_to_deg(ang)
-			pitch = clamp(pitch - ev.relative.y * 0.12, -88.0, -18.0)
-			tocchi[ev.index] = dopo
-			_aggiorna_camera()
-		elif tocchi.has(ev.index):
-			tocchi[ev.index] = ev.position
-		return
-	if ev is InputEventMouseMotion and tocchi.size() >= 2:
-		return
+	if ToccoMappa.mouse_finto(ev):
+		return   # il mouse simulato dal tocco non muove la camera (serve solo a scegliere gli spazi)
 	if ev is InputEventMouseButton:
 		if ev.button_index == MOUSE_BUTTON_LEFT or ev.button_index == MOUSE_BUTTON_RIGHT:
 			trascina = ev.pressed
@@ -320,6 +308,22 @@ func _unhandled_input(ev: InputEvent) -> void:
 	elif ev is InputEventMagnifyGesture:
 		dist = clamp(dist / ev.factor, 2.6, 10.0)
 		_aggiorna_camera()
+
+## spostamento col dito: il punto del tavolo sotto il dito lo segue
+func _sposta_dita(da: Vector2, a: Vector2) -> void:
+	var p0: Variant = _a_terra(da)
+	var p1: Variant = _a_terra(a)
+	if p0 == null or p1 == null:
+		return
+	var d: Vector3 = p0 - p1
+	centro += Vector3(d.x, 0, d.z)
+
+func _a_terra(sp: Vector2) -> Variant:
+	var o := cam.project_ray_origin(sp)
+	var d := cam.project_ray_normal(sp)
+	if absf(d.y) < 0.0001 or (-o.y / d.y) < 0.0:
+		return null
+	return o + d * (-o.y / d.y)
 
 func ruota(dx: float, dy: float) -> void:
 	yaw -= dx
